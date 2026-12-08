@@ -7,51 +7,20 @@ toc-depth: 2
 
 ## Introduction
 
-As I began learning about the Kalman filter and Bayesian estimation, I couldn't help but think about the game of Battleship. In Battleship, every hit or miss provides new information about the possible locations of hidden ships. Even when we miss, we learn something. This resembles the fundamental idea behind Bayesian estimation: combining what we previously believed with new observations to improve our understanding of an unknown state.
+When I started learning about the Kalman filter and Bayesian estimation, I kept thinking about Battleship. Every shot tells you something about where your opponent's ships might be. Even a miss helps. It rules out every placement that covers the square you guessed. That's the basic idea behind Bayesian estimation. You start with a belief about where the ship could be and revise it as you gather evidence.
 
-But traditional Battleship assumes ships remain stationary. **What happens when the ships can move?**
+That got me wondering. **What if the ships could move between turns?** A square you just ruled out could be occupied by the time you take your next shot.
 
-Imagine tracking a ship that can travel straight, turn left, or turn right. We don't know its exact location, and we don't know which maneuver it is performing. Instead, we receive imperfect observations and must continually update our predictions.
+In this post, I’ll explore a simplified version of that game. A single ship moves one square per turn, either going straight, turning left, or turning right. Then, at each turn, we could have a sensor reports the ship's location, but have it occasionally report the wrong square. To make sense of those readings, we have to predict where the ship could have moved and revise that prediction each time a new reading comes in.
 
-This creates two interconnected estimation problems:
+That leaves us with two connected questions.
 
-1. **State estimation:** Where is the ship currently located?
-2. **Motion-model estimation:** Which maneuver is the ship most likely performing?
+1. **Where is the ship?** Which square is it most likely to occupy?
+2. **How is it moving?** Which way is it facing, and what maneuver did it just make?
 
-This blog post explores how Bayesian state estimation can address both problems simultaneously.
-
-We will model a ship moving across a discrete grid, with several predefined motion models governing its behavior. The ship can transition between these models according to a Markov chain, while noisy or incomplete measurements provide information about its location.
-
-Using recursive Bayesian updates, we will estimate the probability distribution over the ship's possible locations and motion modes. We will then use Monte Carlo simulations to investigate how accurately the estimator tracks the ship, how quickly it recognizes changes in maneuver, and how measurement uncertainty affects its performance.
-
-### Research Questions
-
-This blog investigates three central questions:
-
-1. **Prediction:** How can we predict a ship's next position using its current state and possible motion models?
-2. **Estimation:** How can Bayesian updates combine predictions with uncertain measurements to estimate both position and maneuver?
-3. **Performance:** Does accounting for multiple motion models improve tracking accuracy compared with assuming a single motion model?
-
-### Hypothesis
-
-A Bayesian estimator that accounts for multiple possible motion models will track a maneuvering ship more accurately than an estimator assuming a single motion model, particularly when the ship changes direction.
-
-This hypothesis will be evaluated through numerical experiments rather than assumed to be true.
+I expect the filter to track the ship more accurately when it uses the previous maneuver to predict the next one, especially when the ship turns in the same direction several times in a row. I’ll test this against a filter that uses the same maneuver probabilities at every step.
 
 ## 1. From Battleship to Dynamic State Estimation
-
-In traditional Battleship, ships remain stationary throughout the game. Although their locations are unknown, their positions do not change. As players make guesses and receive information about hits and misses, they can gradually narrow down the possible locations of their opponent's ships.
-
-Interestingly, even if we assume that every valid ship placement is equally likely, **that does not necessarily mean every grid cell has an equal probability of containing a ship.**
-
-Consider the following example.
-
-
-
-
-
-
-### Why Some Cells Are More Likely Than Others
 
 Suppose we have a 4×4 grid containing a single ship that occupies two consecutive cells, either horizontally or vertically. There are 24 possible placements of this ship, and if we have no prior information favoring one placement over another, each placement has a probability of
 
@@ -59,7 +28,7 @@ $$
 P(\text{placement})=\frac{1}{24}\approx 4.17\%.
 $$
 
-However, some grid cells belong to more possible ship placements than others.
+However, some grid cells belong to more possible ship placements than others. A corner cell, for example, can only be occupied by two possible ship placements, while one of the four central cells can be occupied by four.
 
 <style>
 .heatmap-grid {
@@ -113,7 +82,7 @@ However, some grid cells belong to more possible ship placements than others.
 
 <div class="battleship-figure">
 
-![All 24 possible placements of a length-two ship on a 4×4 grid. Blue cells represent the ship.](figures/battleship_24_placements.png){width="100%"}
+![](figures/battleship_24_placements.png){width="100%" fig-alt="All 24 possible placements of a length-two ship on a 4×4 grid. Blue cells represent the ship."}
 
 </div>
 
@@ -152,7 +121,7 @@ Left: All 24 possible placements of a length-two ship.
 Right: Probability that each grid cell contains part of the ship.
 </div>
 
-A corner cell, for example, can only be occupied by two possible ship placements, while one of the four central cells can be occupied by four. Therefore, even though every placement is equally likely, the probability that a particular cell contains part of the ship is not uniform.
+Therefore, even though every placement is equally likely, the probability that a particular cell contains part of the ship is not uniform.
 
 For a corner cell,
 
@@ -166,36 +135,11 @@ $$
 P(\text{center occupied})=\frac{4}{24}\approx 16.67\%.
 $$
 
-This illustrates an important distinction: **the probability of a complete ship configuration is not the same as the probability that an individual cell is occupied.**
-
-Now suppose we fire at a cell and miss. We can eliminate every possible ship placement that includes that cell. The remaining placements become our new set of possibilities, and their probabilities are updated accordingly.
-
-This is an example of Bayesian inference. We begin with a prior belief about the ship's location, incorporate new information from our observation, and obtain an updated belief called the posterior.
-
-### From Static Inference to Dynamic Estimation
-
-So far, we have assumed that the ship cannot move. Once a placement is ruled out, it stays ruled out because the ship remains stationary.
-
-But what happens if the ship is allowed to move?
-
-Imagine that after every turn, the ship can travel forward, turn left, or turn right. A cell that was empty during the previous turn might contain the ship during the next turn. Suddenly, we can no longer estimate its position using only the history of hits and misses.
-
-We must also account for **how the ship might move between observations.**
-
-This changes the problem from static inference to dynamic state estimation.
-
-In static inference, we are estimating an unknown quantity that remains constant. In dynamic state estimation, the quantity we are estimating evolves over time.
-
-A dynamic estimator must repeatedly perform two operations:
-
-1. **Prediction:** Use a model of the ship's motion to predict where it might move next.
-2. **Measurement update:** Incorporate a new observation to correct our prediction and update the probabilities of the possible states.
-
-This prediction-and-update process is the foundation of recursive Bayesian filtering.
+Now suppose we aim at one of the four center squares and miss. That rules out the four ship placements that cover that square. The 20 remaining placements are still equally likely, so each now has a probability of $1/20 = 5\%$. This is a Bayesian update. We start with a **prior** over ship placements and use the miss to obtain a **posterior**.
 
 ### Discrete and Continuous States
 
-Before developing our motion model, it is useful to distinguish between discrete time, discrete states, and continuous states.
+Before continuing, it is useful to distinguish between discrete time, discrete states, and continuous states.
 
 A **discrete-time system** updates at specific time intervals rather than continuously. For example, our ship might move once every five seconds, with its state updated at each time step.
 
@@ -205,11 +149,11 @@ By contrast, a **continuous-state system** allows quantities such as position an
 
 These distinctions matter because the structure of the state space influences which estimation methods are appropriate. A conventional Kalman filter is designed for linear systems with Gaussian uncertainty, whereas a finite-state Bayesian filter can directly represent probabilities over individual grid cells and motion modes.
 
-### Our Moving Battleship Model
 
-For this project, we will consider a single ship moving across a finite, two-dimensional grid.
+## 2. Modeling a Moving Ship
+### Assumptions
 
-To keep the problem manageable, we will make several simplifying assumptions:
+To keep this project manageable, consider a single ship moving across a finite, 10×10 grid with the following assumptions:
 
 - The ship occupies one grid cell at each time step.
 - The ship has a heading corresponding to one of four directions: north, east, south, or west.
@@ -219,23 +163,121 @@ To keep the problem manageable, we will make several simplifying assumptions:
 
 The ship's state will therefore contain three pieces of information: its **position, heading, and motion mode**.
 
-Our objective is to estimate all three from a sequence of noisy observations.
 
-This raises an interesting question: *If we observe a ship moving across a grid, can we determine not only where it is, but also which maneuver it is performing?*
 
-In the following sections, we will develop a probabilistic motion model and use Bayesian filtering to investigate that question.
+```{=html}
+<style>
+.motion-board {
+  display: grid;
+  grid-template-columns: 20px repeat(10, minmax(0, 1fr));
+  gap: 3px;
+  max-width: 450px;
+  margin: 20px auto;
+}
 
-## 2. Modeling a Moving Ship
+.motion-square {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  border-radius: 4px;
+  background: #edf1f5;
+  color: #25364a;
+  font-size: clamp(7px, 1vw, 10px);
+  text-align: center;
+  line-height: 1.25;
+}
 
-Before we can estimate where a ship is going, we first need a model that describes how it can move. In traditional Battleship, this isn't necessary because the ships remain stationary. But once we allow the ship to move, its future position depends on its current position, the direction it's facing, and the maneuver it's performing.
+.motion-axis {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+}
 
-Rather than modeling a ship moving continuously through the ocean, we will simplify the problem by representing its motion on a finite grid.
+.motion-start {
+  background: #46596b;
+  color: white;
+  font-weight: 600;
+}
+
+.motion-option {
+  background: #bdd5ea;
+  color: #173c60;
+  font-weight: 600;
+}
+
+.motion-arrow {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+</style>
+
+<div id="motion-board" class="motion-board"></div>
+
+<script>
+(function () {
+  const board = document.getElementById("motion-board");
+
+  const cells = {
+    "4,4": {
+      class: "motion-start",
+      text: 'Start<span class="motion-arrow">↑</span>'
+    },
+    "4,5": {
+      class: "motion-option",
+      text: 'Straight<span class="motion-arrow">↑</span>'
+    },
+    "3,4": {
+      class: "motion-option",
+      text: 'Left<span class="motion-arrow">←</span>'
+    },
+    "5,4": {
+      class: "motion-option",
+      text: 'Right<span class="motion-arrow">→</span>'
+    }
+  };
+
+  // Generate the board
+  for (let y = 10; y >= 1; y--) {
+    const label = document.createElement("div");
+    label.className = "motion-axis";
+    label.textContent = y;
+    board.appendChild(label);
+
+    for (let x = 1; x <= 10; x++) {
+      const square = document.createElement("div");
+      square.className = "motion-square";
+
+      const key = `${x},${y}`;
+
+      if (cells[key]) {
+        square.classList.add(cells[key].class);
+        square.innerHTML = cells[key].text;
+      }
+
+      board.appendChild(square);
+    }
+  }
+
+  // Horizontal axis labels
+  board.appendChild(document.createElement("div"));
+
+  for (let x = 1; x <= 10; x++) {
+    const label = document.createElement("div");
+    label.className = "motion-axis";
+    label.textContent = x;
+    board.appendChild(label);
+  }
+})();
+</script>
+```
 
 ### Defining the Ship's State
 
-Consider a 10×10 grid containing a single ship that occupies one cell at a time. At each time step, the ship has a position, a heading, and a motion mode.
-
-We can represent its complete state as
+Consequently, can represent its complete state as
 
 $$
 s_k=(x_k,y_k,h_k,m_k),
@@ -246,7 +288,7 @@ where:
 - $x_k$ is the ship's horizontal grid coordinate.
 - $y_k$ is the ship's vertical grid coordinate.
 - $h_k$ is its heading (north, east, south, or west).
-- $m_k$ is its motion mode (straight, left turn, or right turn).
+- $m_k$ is the motion mode that brought the ship to its current state (straight, left turn, or right turn).
 - $k$ is the current time step.
 
 For example, the state
@@ -255,7 +297,17 @@ $$
 s_k=(4,6,\text{north},\text{straight})
 $$
 
-means the ship is currently located at grid cell $(4,6)$, facing north, and following the straight-motion model.
+means the ship is currently located at grid cell $(4,6)$, facing north, and arrived at its current position by moving straight.
+
+At the next time step, the ship may continue straight or select a different maneuver. We denote this next motion mode by $m_{k+1}$.
+
+Its state is $s_k = (x_k, y_k, h_k, m_k)$, where $(x_k,y_k)$ is its grid position, $h_k$ is its heading (north, east, south, or west), and $m_k$ is its maneuver (straight, left turn, or right turn). 
+
+The probabilities of the next maneuver can depend on the current one. Our sensor reports a cell each turn and sometimes gets it wrong. Can we use those noisy cell readings to figure out where the ship is, which way it is facing, and how it is maneuvering?
+
+This illustrates an important distinction: **the probability of a complete ship configuration is not the same as the probability that an individual cell is occupied.**
+
+
 
 Although we can describe the ship using a state, we do not necessarily know its true state. Our estimator will maintain a probability distribution over the possible states and update that distribution whenever a new measurement becomes available.
 
@@ -267,11 +319,11 @@ We will begin with three possible motion models:
 2. **Left turn:** The ship turns 90 degrees to the left and moves forward in its new direction.
 3. **Right turn:** The ship turns 90 degrees to the right and moves forward in its new direction.
 
-For simplicity, we assume the ship moves exactly one grid cell per time step. We also define turns to occur before the ship moves into its next cell.
+For simplicity, we assume the ship moves exactly one grid cell per time step. At each transition from time step $k$ to $k+1$, the ship first selects its next motion mode, $m_{k+1}$, updates its heading, and then moves forward in that direction.
 
-For example, if the ship is facing north, its possible movements are:
+For example, if the ship is currently facing north, its possible movements are:
 
-| Motion model | New heading | Position change |
+| Next motion mode $m_{k+1}$ | New heading $h_{k+1}$ | Position change |
 |---|---|---|
 | Straight | North | $(0,+1)$ |
 | Left turn | West | $(-1,0)$ |
@@ -291,10 +343,12 @@ $$
 
 where $0$ represents north, $1$ east, $2$ south, and $3$ west.
 
-Next, assign a turn value to each motion mode:
+Before updating its position, the ship selects its next motion mode, $m_{k+1}$. The probability of selecting each motion mode depends on its current motion mode, $m_k$, and will be discussed in the next section.
+
+Once the next motion mode has been selected, we assign it a corresponding turn value:
 
 $$
-u(m_k)=
+u(m_{k+1})=
 \begin{cases}
 0 & \text{straight},\\
 -1 & \text{left turn},\\
@@ -305,10 +359,18 @@ $$
 The ship's new heading is then
 
 $$
-h_{k+1}=(h_k+u(m_k))\bmod 4.
+h_{k+1}=(h_k+u(m_{k+1}))\bmod 4.
 $$
 
 The modulo operation ensures that the heading always remains one of the four possible directions.
+
+For example, suppose the ship is facing north ($h_k=0$) and selects a left turn. Its new heading becomes
+
+$$
+h_{k+1}=(0-1)\bmod 4=3,
+$$
+
+which corresponds to west.
 
 Once we know the new heading, we can calculate the ship's next position:
 
@@ -338,52 +400,62 @@ d(h)=
 \end{cases}
 $$
 
-These equations describe how the ship moves from one state to the next when its motion mode is known.
+Combining these equations gives us the ship's next state:
+
+$$
+s_{k+1}=(x_{k+1},y_{k+1},h_{k+1},m_{k+1}).
+$$
+
+Notice that once the next maneuver has been selected, the resulting heading and position are completely determined by the current position and heading. The uncertainty in the motion model comes from which maneuver the ship will select next.
 
 ### Introducing Uncertainty
 
-So far, our motion models are deterministic. If we know the ship's position, heading, and motion mode, we can calculate exactly where it will move next.
+So far, we have described how the ship moves once its next maneuver has been selected. However, even if we know the ship's exact current state, we do not necessarily know which maneuver it will perform next.
 
-However, our estimator does not necessarily know which motion mode the ship is following.
+For example, suppose the ship is facing north at cell $(4,4)$ and its most recent maneuver was straight.
 
-For example, suppose the ship is facing north at cell $(4,4)$. If it continues straight, it will move to $(4,5)$. If it turns left, it will move to $(3,4)$. If it turns right, it will move to $(5,4)$.
+$$
+s_k=(4,4,\text{north},\text{straight}).
+$$
 
-Rather than predicting one location with certainty, we can assign probabilities to these different possibilities.
+There are three possible states the ship could transition to:
 
-We will model the motion mode as a random variable that can change over time. Its transition probabilities will tell us how likely the ship is to continue following its current motion model or switch to another.
+| Next maneuver | Next state $s_{k+1}$ |
+|---|---|
+| Straight | $(4,5,\text{north},\text{straight})$ |
+| Left turn | $(3,4,\text{west},\text{left})$ |
+| Right turn | $(5,4,\text{east},\text{right})$ |
 
-For now, we assume that once a motion mode is selected, the corresponding movement occurs exactly as defined. Our uncertainty comes from not knowing the ship's true state and from the possibility that its motion mode changes. Additional randomness in the movement itself could be introduced later.
+Rather than predicting one location with certainty, we can assign probabilities to each of these possibilities.
+
+We will model the next motion mode as a random variable whose probability distribution depends on the current motion mode:
+
+$$
+P(m_{k+1}\mid m_k).
+$$
+
+This conditional probability describes how likely the ship is to continue its current maneuver or switch to another.
+
+For now, we assume that once a motion mode is selected, the corresponding movement occurs exactly as defined. Our uncertainty comes from two sources: uncertainty about the ship's current state and uncertainty about its next maneuver.
 
 ### Handling Grid Boundaries
 
-Because the ship moves on a finite grid, we also need to decide what happens when a maneuver would take it outside the board.
+Because the ship moves on a finite grid, we will assume that transitions leading outside the grid are not allowed. The ship must choose among the motion modes that keep it within the grid. We will account for these restrictions when defining the state transition probabilities.
 
-For this project, we will assume that transitions leading outside the grid are not allowed. The ship must choose among the motion modes that keep it within the grid.
+In other words, when a maneuver would take the ship outside the grid, we give that transition a probability of zero and renormalize the probabilities of the remaining valid maneuvers so that they sum to one.
 
-This introduces an important detail: near the edge of the board, the available motion modes may be more restricted than they are in the center.
+As a result, the effective transition probabilities near the boundaries depend on the ship's position and heading as well as its current motion mode.
 
-We will account for these restrictions when defining the state transition probabilities.
 
-### From Motion Models to Probabilities
+## 3. Markov Chains and Motion-Model Transitions
 
 We now have a mathematical description of how a ship can move under three different motion models.
 
 But one question remains unanswered: **How likely is the ship to continue straight, turn left, or turn right?**
 
-The ship might tend to continue its current maneuver, rather than randomly changing direction at every time step.
-
 To model this behavior, we will use a Markov chain. This allows us to assign probabilities to the transitions between motion modes and predict how the ship's state distribution evolves over time.
 
-In the next section, we will develop this transition model and begin connecting the ship's dynamics to Bayesian estimation.
-
-
-## 3. Markov Chains and Motion-Model Transitions
-
-In the previous section, we defined three possible motion models that describe how our ship moves across the board: straight, left turn, and right turn. However, a maneuvering ship is unlikely to follow the same motion model indefinitely. It may travel straight for several time steps, initiate a turn, and then resume traveling straight.
-
-How can we mathematically describe this behavior?
-
-### 3.1 The Markov Property
+### The Markov Property
 
 A Markov chain describes a stochastic process that transitions between a finite set of states according to a set of probabilities.
 
@@ -401,7 +473,7 @@ In other words, if we know that the ship is currently turning left, we do not ne
 
 This assumption simplifies our problem significantly. Rather than keeping track of the entire maneuver history of the ship, we only need to consider its current motion mode when predicting its next motion mode.
 
-### 3.2 The Transition Probability Matrix
+### The Transition Probability Matrix
 
 Recall that our ship can operate under one of three motion modes:
 
@@ -425,8 +497,8 @@ $$
 T =
 \begin{bmatrix}
 0.80 & 0.10 & 0.10 \\
-0.20 & 0.75 & 0.05 \\
-0.20 & 0.05 & 0.75
+0.35 & 0.60 & 0.05 \\
+0.35 & 0.05 & 0.60
 \end{bmatrix}.
 $$
 
@@ -435,8 +507,8 @@ The rows represent the current motion mode, while the columns represent the next
 | Current Mode | Straight ($S$) | Left ($L$) | Right ($R$) |
 |:-------------|:--------------:|:----------:|:-----------:|
 | Straight ($S$) | 0.80 | 0.10 | 0.10 |
-| Left ($L$) | 0.20 | 0.75 | 0.05 |
-| Right ($R$) | 0.20 | 0.05 | 0.75 |
+| Left ($L$) | 0.35 | 0.60 | 0.05 |
+| Right ($R$) | 0.35 | 0.05 | 0.60 |
 
 For example, if the ship is currently traveling straight, there is:
 
@@ -452,7 +524,7 @@ $$
 
 Notice that the transition matrix does not determine exactly which maneuver the ship will perform next. Instead, it describes the probability distribution from which the next maneuver is selected.
 
-### 3.3 Motion-Mode Persistence
+### Motion-Mode Persistence
 
 One important feature of our transition matrix is that the diagonal entries are significantly larger than the off-diagonal entries.
 
@@ -484,7 +556,7 @@ By adjusting the diagonal entries of the transition matrix, we can control how f
 
 A transition matrix with large diagonal entries produces persistent maneuvers, while a transition matrix with smaller diagonal entries produces more frequent changes in motion.
 
-### 3.4 Predicting the Next Motion Mode
+### Predicting the Next Motion Mode
 
 Suppose we are observing the ship and are uncertain about which motion mode it is currently following.
 
@@ -499,7 +571,7 @@ P(m_k=R)
 \end{bmatrix}.
 $$
 
-For example, suppose we initially know that the ship is traveling straight. Our initial probability vector is
+For example, suppose we initially know with certainty that the ship is traveling straight. Our initial probability vector is
 
 $$
 \boldsymbol{\mu}_0 =
@@ -518,16 +590,16 @@ $$
 T^T\boldsymbol{\mu}_k.
 $$
 
-The transpose is required because our transition matrix stores the current modes along its rows, while our probability distribution is represented as a column vector.
+The transpose is required because our transition matrix stores the current motion modes along its rows, while our probability distribution is represented as a column vector.
 
 After one time step, our predicted probability distribution becomes
 
 $$
 \boldsymbol{\mu}_1 =
 \begin{bmatrix}
-0.80 & 0.20 & 0.20 \\
-0.10 & 0.75 & 0.05 \\
-0.10 & 0.05 & 0.75
+0.80 & 0.35 & 0.35 \\
+0.10 & 0.60 & 0.05 \\
+0.10 & 0.05 & 0.60
 \end{bmatrix}
 \begin{bmatrix}
 1 \\
@@ -542,7 +614,9 @@ $$
 \end{bmatrix}.
 $$
 
-After another time step,
+This makes intuitive sense. Since we initially knew the ship was traveling straight, our prediction simply corresponds to the first column of the transition matrix.
+
+But what happens if we predict another time step into the future without receiving a measurement?
 
 $$
 \boldsymbol{\mu}_2
@@ -550,13 +624,52 @@ $$
 T^T\boldsymbol{\mu}_1
 =
 \begin{bmatrix}
-0.68 \\
-0.16 \\
-0.16
+0.80 & 0.35 & 0.35 \\
+0.10 & 0.60 & 0.05 \\
+0.10 & 0.05 & 0.60
+\end{bmatrix}
+\begin{bmatrix}
+0.80 \\
+0.10 \\
+0.10
+\end{bmatrix}
+=
+\begin{bmatrix}
+0.71 \\
+0.145 \\
+0.145
 \end{bmatrix}.
 $$
 
-Without receiving any additional measurements, we become increasingly uncertain about which motion mode the ship is following.
+Consider how we obtained the 71% probability of traveling straight. There are three possible ways the ship could be traveling straight at the second time step:
+
+- It traveled straight and continued straight.
+- It turned left and then traveled straight.
+- It turned right and then traveled straight.
+
+Adding the probabilities of these mutually exclusive possibilities gives us
+
+$$
+\begin{aligned}
+P(m_2=S)
+&= (0.80)(0.80) \\
+&\quad + (0.10)(0.35) \\
+&\quad + (0.10)(0.35) \\
+&= 0.71.
+\end{aligned}
+$$
+
+This is an application of the **law of total probability**. The matrix multiplication allows us to perform this calculation for all three motion modes simultaneously.
+
+Notice how our belief evolves over time:
+
+| Time Step | Straight | Left | Right |
+|:---------:|:--------:|:----:|:-----:|
+| $k=0$ | 100% | 0% | 0% |
+| $k=1$ | 80% | 10% | 10% |
+| $k=2$ | 71% | 14.5% | 14.5% |
+
+In this example, without receiving any additional measurements, we become increasingly uncertain about which motion mode the ship is following.
 
 In general, we can predict the motion-mode probability distribution $n$ time steps into the future using
 
@@ -566,7 +679,9 @@ $$
 (T^T)^n\boldsymbol{\mu}_k.
 $$
 
-### 3.5 Effect on Predicted Ship Trajectories
+This allows us to predict how our uncertainty evolves over time using only our initial belief and the transition probability matrix, provided that grid boundaries do not restrict the available maneuvers.
+
+### Effect on Predicted Ship Trajectories
 
 The transition probabilities directly influence the possible trajectories of the ship.
 
@@ -584,14 +699,14 @@ For example, the probability that the ship continues straight, turns left, and t
 
 $$
 \begin{aligned}
-P(S,S,L,S \mid m_0=S)
+P(m_1=S,m_2=L,m_3=S \mid m_0=S)
 &= P(S \mid S)P(L \mid S)P(S \mid L) \\
-&= (0.80)(0.10)(0.20) \\
-&= 0.016.
+&= (0.80)(0.10)(0.35) \\
+&= 0.028.
 \end{aligned}
 $$
 
-Thus, this particular sequence of future maneuvers has a probability of 1.6%.
+Thus, this particular sequence of future maneuvers has a probability of 2.8%.
 
 As we predict further into the future, the number of possible motion-mode sequences grows exponentially. For three possible motion modes and a prediction horizon of $n$ time steps, there are
 
@@ -605,7 +720,7 @@ Although some sequences may result in the same final ship state, their individua
 
 This illustrates one of the fundamental challenges of tracking a maneuvering target: uncertainty in its future motion leads to uncertainty in its future position and heading.
 
-### 3.6 The True Motion Mode vs. the Estimated Motion Mode
+### The True Motion Mode vs. the Estimated Motion Mode
 
 An important distinction must be made between the actual motion of the ship and our knowledge of that motion.
 
@@ -634,7 +749,7 @@ This does not necessarily mean that the estimator is functioning incorrectly. It
 
 The transition matrix allows the estimator to predict how these probabilities evolve, while incoming measurements provide new information that can be used to correct these predictions.
 
-Our objective is therefore not simply to estimate the position of the ship, but to estimate a joint probability distribution over its position, heading, and motion mode:
+The objective is therefore not simply to estimate the position of the ship, but to estimate a joint probability distribution over its position, heading, and motion mode:
 
 $$
 P(x_k,y_k,h_k,m_k \mid z_{1:k}),
@@ -645,174 +760,75 @@ where $z_{1:k}$ represents the history of measurements received through time ste
 This combination of probabilistic motion prediction and measurement-based correction forms the foundation of the Bayesian filter, which we will develop in the next section.
 
 
+## 4. Bayesian Filtering
 
-## 4. Bayesian Filtering: Predicting and Updating the Ship's State
+Now that we have have a motion model with its transitions described by a Markov chain, lets model a sensor that reports the ship's location at every time step with some uncertainty. The sensor might report that the ship is in one cell when it is actually in a neighboring cell.
 
-We now have a model that describes how our ship moves and a Markov chain that describes how it transitions between motion modes. However, knowing how the ship *might* move does not necessarily tell us where it actually is.
+**So, should we trust our motion model or our sensor?**
 
-Suppose we have a radar system that provides an estimate of the ship's location at every time step. Unfortunately, these measurements are imperfect. The radar might indicate that the ship is in one cell when it is actually in a neighboring cell.
+The beauty of Bayesian filtering allows us to combine both our motion model and our noisy sensor to improve our estimate of the ship's state.
 
-Should we trust our motion model or the radar measurement?
+### Revisiting Bayes' Theorem
 
-Rather than choosing one over the other, Bayesian filtering allows us to combine both sources of information according to their probabilities.
+In Battleship, every hit or miss provides new information about the possible locations of a ship.
 
-### 4.1 Revisiting Bayes' Theorem
-
-Recall our original Battleship example, where we updated the probabilities of possible ship placements after receiving information about a hit or miss.
-
-This process is governed by Bayes' theorem:
+The same principle applies to our moving ship. Using Bayes' theorem,
 
 $$
-P(A \mid B)
+P(s\mid z)
 =
-\frac{P(B \mid A)P(A)}{P(B)}.
+\frac{P(z\mid s)P(s)}{P(z)},
 $$
 
-In the context of state estimation, we can rewrite Bayes' theorem as
-
-$$
-P(s \mid z)
-=
-\frac{P(z \mid s)P(s)}{P(z)},
-$$
-
-where $s$ represents the ship's state and $z$ represents an observation.
-
-Each term has a specific interpretation:
+where:
 
 - **Prior, $P(s)$:** What we believe about the ship's state before receiving a measurement.
-- **Likelihood, $P(z \mid s)$:** How likely we are to receive the measurement if the ship is actually in state $s$.
-- **Evidence, $P(z)$:** The overall probability of receiving the measurement across all possible states.
-- **Posterior, $P(s \mid z)$:** Our updated belief about the ship's state after incorporating the measurement.
+- **Likelihood, $P(z\mid s)$:** The probability of receiving the measurement given a particular state.
+- **Evidence, $P(z)$:** The overall probability of receiving the measurement.
+- **Posterior, $P(s\mid z)$:** Our updated belief after incorporating the measurement.
 
-The fundamental idea is that a measurement does not necessarily tell us which state is correct. Instead, it provides evidence that makes certain states more or less probable.
+The additional challenge is that our ship now moves between observations. Before incorporating a new measurement, we must first predict how the ship's state has changed.
 
-Unlike traditional Battleship, however, our ship moves between observations. This means that before applying Bayes' theorem, we must first predict how our previous probability distribution evolves through time.
+This gives us the two fundamental steps of Bayesian filtering:
 
-### 4.2 Representing Our Belief About the Ship
+1. **Prediction:** Where could the ship have moved?
+2. **Measurement update:** Given the latest observation, which states are now more likely?
 
-Recall from Section 2 that the complete state of our ship is
+### The Prediction Step
+
+
+
+
+
+
+
+Recall that our ship's complete state is
 
 $$
 s_k=(x_k,y_k,h_k,m_k).
 $$
 
-Rather than maintaining a single estimate of this state, our Bayesian estimator maintains a probability distribution over all possible combinations of position, heading, and motion mode.
+Even if we know which cell the ship occupies, we may still be uncertain about its heading and motion mode. These distinctions matter because two ships occupying the same cell but facing different directions may move to completely different locations at the next time step.
 
-We can represent this distribution as
-
-$$
-b_k(s_k)
-=
-P(s_k \mid z_{1:k}),
-$$
-
-where
+For a 10×10 grid, four possible headings, and three motion modes, we have
 
 $$
-z_{1:k}=\{z_1,z_2,\ldots,z_k\}
+100\times4\times3=1200
 $$
 
-represents the collection of measurements received through time step $k$.
+candidate states.
 
-We will refer to $b_k$ as the estimator's **belief distribution**.
-
-For our 10×10 grid, we have:
-
-- 100 possible locations.
-- 4 possible headings.
-- 3 possible motion modes.
-
-Therefore, the total number of candidate states before accounting for any additional restrictions is
+The estimator assigns a probability to each of these 1,200 states based on the information available to us. Together, these probabilities form what we call the **belief distribution**:
 
 $$
-N_s=100(4)(3)=1200.
+b_k(s_k)=P(s_k\mid z_{1:k}),
 $$
 
-The estimator assigns a probability to each of these states, such that
+where $z_{1:k}$ represents all measurements received through time step $k$.
 
-$$
-\sum_{s_k \in \mathcal{S}} b_k(s_k)=1,
-$$
+To predict where the ship might move next, we consider each possible current state, determine which states it can transition to, and distribute its probability among those states according to our motion model.
 
-where $\mathcal{S}$ represents the set of all possible states.
-
-For example, the two states
-
-$$
-s^{(1)}=(4,6,\text{north},S)
-$$
-
-and
-
-$$
-s^{(2)}=(4,6,\text{west},L)
-$$
-
-represent the same ship location but different headings and motion modes.
-
-Although a radar measurement might provide evidence that the ship is located at $(4,6)$, it does not necessarily tell us which of these two states is correct.
-
-Maintaining a joint probability distribution allows us to represent these different possibilities simultaneously.
-
-### 4.3 The Prediction Step
-
-Suppose we have already estimated the ship's state at time step $k-1$ and have obtained the belief distribution
-
-$$
-b_{k-1}(s_{k-1})
-=
-P(s_{k-1}\mid z_{1:k-1}).
-$$
-
-Before receiving our next measurement, we want to predict what the ship's state might be at time step $k$.
-
-To do this, we use the motion models developed in Section 2 and the transition probabilities developed in Section 3.
-
-Let
-
-$$
-P(s_k\mid s_{k-1})
-$$
-
-represent the probability of transitioning from state $s_{k-1}$ to state $s_k$.
-
-For the following formulation, we will use the convention that the ship first selects its next motion mode, $m_k$, and then performs the corresponding maneuver to arrive at state $s_k$. This follows the transition-then-move interpretation introduced in Section 3.
-
-Away from the grid boundaries, the state transition probability can be expressed as
-
-$$
-P(s_k\mid s_{k-1})
-=
-\begin{cases}
-T_{m_{k-1},m_k}, & \text{if the motion model produces } s_k,\\
-0, & \text{otherwise}.
-\end{cases}
-$$
-
-This means that once a new motion mode is selected, the resulting position and heading are determined by the motion equations.
-
-For example, suppose the ship is currently in the state
-
-$$
-s_{k-1}=(4,4,\text{north},S).
-$$
-
-Using our transition matrix, the possible next states are
-
-| Possible next state | Transition probability |
-|---|---:|
-| $(4,5,\text{north},S)$ | 0.80 |
-| $(3,4,\text{west},L)$ | 0.10 |
-| $(5,4,\text{east},R)$ | 0.10 |
-
-Every other next state has a transition probability of zero when starting from this particular state.
-
-As discussed in Section 2, transitions that would move the ship outside the grid are not allowed. Near a boundary, we therefore assign zero probability to invalid maneuvers and redistribute their probability among the valid maneuvers in proportion to their original transition probabilities.
-
-To predict the complete state distribution, we must consider every possible previous state and the probability that it transitions into each possible next state.
-
-This gives us the **Bayesian prediction equation**:
+Mathematically, we can predict the belief distribution at time step $k$ using our previous belief at time step $k-1$:
 
 $$
 \boxed{
@@ -824,61 +840,61 @@ b_{k-1}(s_{k-1})
 }
 $$
 
-where
+where:
+
+- $b_{k-1}(s_{k-1})$ is our previous belief.
+- $P(s_k\mid s_{k-1})$ is the state transition probability.
+- $\bar{b}_k(s_k)$ is our predicted belief before receiving the new measurement.
+- $\mathcal{S}$ is the set of candidate states.
+
+This is the same law of total probability we used in Section 3. We are simply applying it to the complete state of the ship.
+
+For example, suppose the ship is currently in the state
 
 $$
-\bar{b}_k(s_k)
-=
-P(s_k\mid z_{1:k-1})
+s_{k-1}=(4,4,\text{north},S).
 $$
 
-represents our predicted belief before receiving the measurement at time step $k$.
+Using the transition matrix and motion equations, there are only three possible next states:
 
-Notice that multiple previous states may transition into the same next state. When this happens, their probability contributions are added together.
+| Possible next state | Transition probability |
+|---|---:|
+| $(4,5,\text{north},S)$ | 0.80 |
+| $(3,4,\text{west},L)$ | 0.10 |
+| $(5,4,\text{east},R)$ | 0.10 |
 
-The prediction step essentially redistributes probability throughout the state space according to the ship's possible movements.
+Every other next state has a transition probability of zero and again, near the grid boundaries, we eliminate invalid maneuvers and renormalize the remaining transition probabilities.
 
-### 4.4 Modeling Imperfect Measurements
+### Modeling Imperfect Measurements
 
-So far, we have only considered uncertainty associated with the ship's motion. We now need to introduce uncertainty associated with our observations.
-
-Suppose that at every time step, a radar-like sensor provides a measurement of the ship's position:
+Suppose our sensor reports the ship's position at each time step:
 
 $$
 z_k=(x_k^{\text{meas}},y_k^{\text{meas}}).
 $$
 
-We assume that the sensor does not directly measure the ship's heading or motion mode.
+To keep things simple, assume the sensor reports the correct cell 60% of the time and otherwise reports one of the four immediately adjacent cells with equal probability.
 
-To keep our measurement model simple, suppose that when the ship is away from the grid boundaries:
-
-- There is a 60% probability that the sensor reports the correct cell.
-- There is a 10% probability that it reports the cell immediately north of the ship.
-- There is a 10% probability that it reports the cell immediately south of the ship.
-- There is a 10% probability that it reports the cell immediately east of the ship.
-- There is a 10% probability that it reports the cell immediately west of the ship.
-
-These probabilities are illustrative modeling assumptions rather than characteristics of an actual radar system.
-
+```{=html}
 <style>
 .measurement-grid {
   display: grid;
-  grid-template-columns: repeat(3, 70px);
+  grid-template-columns: repeat(3, 75px);
   gap: 5px;
   width: max-content;
-  margin: 20px auto;
+  margin: 25px auto;
 }
 
 .measurement-cell {
-  width: 70px;
-  height: 70px;
+  width: 75px;
+  height: 75px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-direction: column;
   border-radius: 7px;
-  font-size: 0.95rem;
-  color: #111;
+  font-size: 1rem;
+  color: #222;
   background-color: #f0f0f0;
 }
 
@@ -887,7 +903,8 @@ These probabilities are illustrative modeling assumptions rather than characteri
 }
 
 .measurement-center {
-  background-color: #6fa3cf;
+  background-color: #397cb5;
+  color: white;
   font-weight: 600;
 }
 </style>
@@ -908,12 +925,9 @@ These probabilities are illustrative modeling assumptions rather than characteri
   <div class="measurement-cell measurement-neighbor">10%</div>
   <div class="measurement-cell">0%</div>
 </div>
+```
 
-<div class="battleship-caption">
-Probability distribution of possible sensor measurements given the ship's true location.
-</div>
-
-Mathematically, we can describe this measurement model using the likelihood function
+Mathematically, we can represent this measurement model using the likelihood function
 
 $$
 P(z_k\mid s_k)
@@ -925,7 +939,7 @@ P(z_k\mid s_k)
 \end{cases}
 $$
 
-for a ship located away from the grid boundaries, where
+where
 
 $$
 d=
@@ -934,94 +948,19 @@ d=
 |y_k^{\text{meas}}-y_k|
 $$
 
-is the Manhattan distance between the measured location and the ship's true location.
+is the distance between the measured and actual positions.
 
-The Manhattan distance measures the number of horizontal and vertical grid movements required to travel between two cells.
+Near the boundaries, we exclude measurements outside the grid and renormalize the remaining probabilities.
 
-Near the boundaries, we will exclude measurements that fall outside the grid and normalize the remaining measurement probabilities.
+Notice that our sensor only measures position. It tells us nothing directly about the ship's heading or motion mode.
 
-An important feature of this measurement model is that the likelihood depends only on the ship's position:
+**Can we still estimate them?**
 
-$$
-P(z_k\mid x_k,y_k,h_k,m_k)
-=
-P(z_k\mid x_k,y_k).
-$$
+### The Measurement Update
 
-The sensor does not directly provide information about the ship's heading or motion mode.
+Once we receive a measurement, we can apply Bayes' theorem to update our predicted belief.
 
-However, as we will see shortly, measurements of position can still provide indirect information about both.
-
-### 4.5 The Measurement Update
-
-After completing the prediction step, we receive a new measurement $z_k$.
-
-We now want to determine how this measurement changes our predicted probability distribution.
-
-Using Bayes' theorem, we obtain
-
-$$
-P(s_k\mid z_{1:k})
-=
-\frac{
-P(z_k\mid s_k)
-P(s_k\mid z_{1:k-1})
-}{
-P(z_k\mid z_{1:k-1})
-}.
-$$
-
-Using our belief notation, this becomes
-
-$$
-b_k(s_k)
-=
-\frac{
-P(z_k\mid s_k)\bar{b}_k(s_k)
-}{
-P(z_k\mid z_{1:k-1})
-}.
-$$
-
-The numerator combines two sources of information:
-
-1. How likely the state was according to our motion prediction.
-2. How consistent the state is with the new measurement.
-
-A state that was already highly probable and is consistent with the measurement will generally receive a higher posterior probability.
-
-Conversely, a state that is inconsistent with the measurement will receive a lower posterior probability, even if it was initially favored by the motion model.
-
-### 4.6 Normalizing the Probability Distribution
-
-Multiplying the predicted probability of each state by its measurement likelihood does not necessarily produce a distribution that sums to one.
-
-We must therefore normalize the resulting probabilities.
-
-First, calculate the unnormalized probability of each state:
-
-$$
-\tilde{b}_k(s_k)
-=
-P(z_k\mid s_k)\bar{b}_k(s_k).
-$$
-
-Next, calculate the normalization constant:
-
-$$
-\eta_k
-=
-\sum_{s_k\in\mathcal{S}}
-\tilde{b}_k(s_k).
-$$
-
-This constant is the evidence term in Bayes' theorem:
-
-$$
-\eta_k=P(z_k\mid z_{1:k-1}).
-$$
-
-Finally, divide each unnormalized probability by the normalization constant to obtain the posterior distribution:
+Assuming that the measurement depends only on the current state, we obtain
 
 $$
 \boxed{
@@ -1037,90 +976,146 @@ P(z_k\mid s'_k)\bar{b}_k(s'_k)
 }
 $$
 
-The resulting probabilities sum to one:
+Although this equation looks somewhat intimidating, it performs two simple operations:
 
-$$
-\sum_{s_k\in\mathcal{S}} b_k(s_k)=1.
-$$
+1. Multiply each predicted state probability by the likelihood of receiving the measurement.
+2. Normalize each result by the sum of all results so that the probabilities add up to one.
 
-This assumes that the normalization constant is greater than zero. If it is zero, the measurement is impossible under every state currently considered possible by the estimator. Such a situation would indicate that our motion or measurement assumptions need to be reconsidered.
+The updated distribution is our posterior belief, which becomes the starting point for our next prediction.
 
-We now have an updated belief about the ship's location, heading, and motion mode.
+### A Numerical Example
 
-### 4.7 A Numerical Example
+Let's see how this works.
 
-Let's work through a complete prediction and measurement update.
-
-Suppose we initially know that the ship is located at $(4,4)$, facing north, and traveling straight.
-
-Its initial state is
+Suppose we know that our ship starts at $(4,4)$, facing north, with a straight motion mode.
 
 $$
 s_0=(4,4,\text{north},S).
 $$
 
-Since we know its initial state exactly, we assign this state a probability of one and every other state a probability of zero.
-
-**Step 1: Prediction**
-
-Using our Markov transition matrix, we obtain three possible next states:
-
-$$
-\begin{aligned}
-s^{(1)}&=(4,5,\text{north},S),\\
-s^{(2)}&=(3,4,\text{west},L),\\
-s^{(3)}&=(5,4,\text{east},R).
-\end{aligned}
-$$
-
-Their predicted probabilities are
-
-$$
-\begin{aligned}
-\bar{b}_1(s^{(1)})&=0.80,\\
-\bar{b}_1(s^{(2)})&=0.10,\\
-\bar{b}_1(s^{(3)})&=0.10.
-\end{aligned}
-$$
-
-At this point, we believe the ship is most likely traveling north.
-
-**Step 2: Receive a measurement**
-
-Suppose our radar reports that the ship is located at
+Our motion model predicts three possible locations. However, suppose our sensor reports
 
 $$
 z_1=(3,5).
 $$
 
-Interestingly, this measurement does not correspond exactly to any of our three predicted locations.
+Interestingly, the sensor has reported a location that the ship could not have reached in a single movement.
 
-However, it is immediately adjacent to two of them:
+Does that make the measurement useless?
 
-- The predicted straight-motion location, $(4,5)$.
-- The predicted left-turn location, $(3,4)$.
+```{=html}
+<style>
+.example-board {
+  display: grid;
+  grid-template-columns: 20px repeat(10, minmax(0, 1fr));
+  gap: 3px;
+  max-width: 450px;
+  margin: 20px auto;
+}
 
-The predicted right-turn location, $(5,4)$, is three grid movements away from the reported measurement.
+.example-square {
+  aspect-ratio: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  border-radius: 4px;
+  background: #edf1f5;
+  color: #25364a;
+  font-size: clamp(7px, 1vw, 10px);
+  text-align: center;
+  line-height: 1.25;
+}
 
-Using our measurement model, the likelihoods are therefore
+.example-axis {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+}
 
-$$
-\begin{aligned}
-P(z_1\mid s^{(1)})&=0.10,\\
-P(z_1\mid s^{(2)})&=0.10,\\
-P(z_1\mid s^{(3)})&=0.
-\end{aligned}
-$$
+.example-start {
+  background: #46596b;
+  color: white;
+  font-weight: 600;
+}
 
-**Step 3: Calculate the unnormalized probabilities**
+.example-prediction {
+  background: #bdd5ea;
+  color: #173c60;
+  font-weight: 600;
+}
 
-We multiply each predicted probability by its corresponding measurement likelihood:
+.example-sensor {
+  background: #f8d6a1;
+  color: #754700;
+  border: 2px dashed #c47a12;
+  font-weight: 600;
+}
+</style>
 
-| Motion mode | Predicted probability | Likelihood | Unnormalized probability |
+<div id="example-board" class="example-board"></div>
+
+<script>
+(function () {
+  const board = document.getElementById("example-board");
+
+  // Define the highlighted cells and their coordinates
+  const cells = {
+    "4,4": { class: "example-start", text: "Start<br>↑" },
+    "4,5": { class: "example-prediction", text: "Straight<br>80%" },
+    "3,4": { class: "example-prediction", text: "Left<br>10%" },
+    "5,4": { class: "example-prediction", text: "Right<br>10%" },
+    "3,5": { class: "example-sensor", text: "Sensor" }
+  };
+
+  // Generate the grid from top to bottom
+  for (let y = 10; y >= 1; y--) {
+
+    // Vertical axis labels
+    const label = document.createElement("div");
+    label.className = "example-axis";
+    label.textContent = y;
+    board.appendChild(label);
+
+    for (let x = 1; x <= 10; x++) {
+      const square = document.createElement("div");
+      square.className = "example-square";
+
+      const key = `${x},${y}`;
+
+      if (cells[key]) {
+        square.classList.add(cells[key].class);
+        square.innerHTML = cells[key].text;
+      }
+
+      board.appendChild(square);
+    }
+  }
+
+  // Empty bottom-left corner
+  board.appendChild(document.createElement("div"));
+
+  // Horizontal axis labels
+  for (let x = 1; x <= 10; x++) {
+    const label = document.createElement("div");
+    label.className = "example-axis";
+    label.textContent = x;
+    board.appendChild(label);
+  }
+})();
+</script>
+```
+
+The reported measurement is immediately adjacent to both the straight and left-turn predictions. However, it is three grid movements away from the right-turn prediction.
+
+Using our measurement model, we obtain the following:
+
+| Motion mode | Prior | Likelihood | Prior × Likelihood |
 |---|---:|---:|---:|
 | Straight | 0.80 | 0.10 | 0.080 |
-| Left turn | 0.10 | 0.10 | 0.010 |
-| Right turn | 0.10 | 0.00 | 0.000 |
+| Left | 0.10 | 0.10 | 0.010 |
+| Right | 0.10 | 0.00 | 0.000 |
 
 The normalization constant is
 
@@ -1128,201 +1123,146 @@ $$
 \eta_1=0.080+0.010+0.000=0.090.
 $$
 
-**Step 4: Calculate the posterior probabilities**
-
-Dividing each unnormalized probability by the normalization constant gives
+Dividing each result by this constant gives us our posterior probabilities:
 
 $$
-b_1(s^{(1)})
-=
-\frac{0.080}{0.090}
-\approx 0.8889,
-$$
-
-$$
-b_1(s^{(2)})
-=
-\frac{0.010}{0.090}
-\approx 0.1111,
-$$
-
-and
-
-$$
-b_1(s^{(3)})
-=
-\frac{0}{0.090}
-=
-0.
+\begin{aligned}
+P(S\mid z_1)&=\frac{0.080}{0.090}=0.8889,\\
+P(L\mid z_1)&=\frac{0.010}{0.090}=0.1111,\\
+P(R\mid z_1)&=\frac{0.000}{0.090}=0.
+\end{aligned}
 $$
 
 Our updated belief is therefore
 
 | Motion mode | Before measurement | After measurement |
 |---|---:|---:|
-| Straight | 80% | 88.89% |
-| Left turn | 10% | 11.11% |
-| Right turn | 10% | 0% |
+| Straight | 80% | **88.89%** |
+| Left | 10% | **11.11%** |
+| Right | 10% | **0%** |
 
-<style>
-.bayes-comparison {
-  max-width: 550px;
-  margin: 25px auto;
-}
+The measurement eliminated the possibility of a right turn while preserving the relative odds between straight motion and a left turn.
 
-.bayes-mode {
-  margin-bottom: 18px;
-}
+Just like a miss in traditional Battleship, an imperfect measurement has still provided valuable information.
 
-.bayes-mode-label {
-  font-weight: 600;
-  margin-bottom: 5px;
-}
+Perhaps even more interestingly, we have updated our estimate of the ship's motion mode and heading despite only measuring its position.
 
-.bayes-bar-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 5px 0;
-}
+**We can estimate quantities that we cannot directly measure by exploiting their relationships with quantities that we can measure.**
 
-.bayes-bar-label {
-  width: 65px;
-  flex-shrink: 0;
-  font-size: 0.8rem;
-}
 
-.bayes-bar-track {
-  background-color: rgba(128, 128, 128, 0.12);
-  border-radius: 5px;
-  flex: 1;
-  height: 27px;
-  overflow: hidden;
-}
+### Estimating the Ship's State
 
-.bayes-bar {
-  height: 100%;
-  border-radius: 5px;
-}
+After incorporating a measurement, our Bayesian filter assigns a probability to each of the 1,200 candidate states. However, we are primarily interested in answering one question: **Where is the ship most likely located?**
 
-.bayes-prior {
-  background-color: #a6c8e0;
-}
+We cannot necessarily answer this question by simply selecting the state with the highest probability. Multiple states can represent the same location while having different headings or motion modes.
 
-.bayes-posterior {
-  background-color: #397cb5;
-}
+For example, suppose our updated belief distribution contains the following three states, with all other states having zero probability.
 
-.bayes-value {
-  width: 55px;
-  text-align: right;
-  font-size: 0.85rem;
-}
-</style>
+| Position | Heading | Motion mode | Probability |
+|:---:|:---:|:---:|:---:|
+| (4,5) | North | Straight | 35% |
+| (4,5) | East | Left | 25% |
+| (3,4) | West | Left | 40% |
 
-<div class="bayes-comparison">
+The most probable individual state places the ship at $(3,4)$ with a probability of 40%.
 
-  <div class="bayes-mode">
-    <div class="bayes-mode-label">Straight</div>
-    <div class="bayes-bar-row">
-      <div class="bayes-bar-label">Before</div>
-      <div class="bayes-bar-track">
-        <div class="bayes-bar bayes-prior" style="width:80%"></div>
-      </div>
-      <div class="bayes-value">80%</div>
-    </div>
-    <div class="bayes-bar-row">
-      <div class="bayes-bar-label">After</div>
-      <div class="bayes-bar-track">
-        <div class="bayes-bar bayes-posterior" style="width:88.89%"></div>
-      </div>
-      <div class="bayes-value">88.89%</div>
-    </div>
-  </div>
-
-  <div class="bayes-mode">
-    <div class="bayes-mode-label">Left Turn</div>
-    <div class="bayes-bar-row">
-      <div class="bayes-bar-label">Before</div>
-      <div class="bayes-bar-track">
-        <div class="bayes-bar bayes-prior" style="width:10%"></div>
-      </div>
-      <div class="bayes-value">10%</div>
-    </div>
-    <div class="bayes-bar-row">
-      <div class="bayes-bar-label">After</div>
-      <div class="bayes-bar-track">
-        <div class="bayes-bar bayes-posterior" style="width:11.11%"></div>
-      </div>
-      <div class="bayes-value">11.11%</div>
-    </div>
-  </div>
-
-  <div class="bayes-mode">
-    <div class="bayes-mode-label">Right Turn</div>
-    <div class="bayes-bar-row">
-      <div class="bayes-bar-label">Before</div>
-      <div class="bayes-bar-track">
-        <div class="bayes-bar bayes-prior" style="width:10%"></div>
-      </div>
-      <div class="bayes-value">10%</div>
-    </div>
-    <div class="bayes-bar-row">
-      <div class="bayes-bar-label">After</div>
-      <div class="bayes-bar-track">
-        <div class="bayes-bar bayes-posterior" style="width:0%"></div>
-      </div>
-      <div class="bayes-value">0%</div>
-    </div>
-  </div>
-
-</div>
-
-<div class="battleship-caption">
-Comparison of predicted and posterior motion-mode probabilities after incorporating a noisy position measurement.
-</div>
-
-Notice that even though our sensor only measured position, we were able to update our belief about the ship's motion mode.
-
-The measurement provided equally strong evidence for the straight and left-turn possibilities. However, because straight motion was more probable before receiving the measurement, it remains the most probable motion mode afterward.
-
-Meanwhile, the right-turn possibility was eliminated because it was inconsistent with our assumed measurement model.
-
-This illustrates one of the most important ideas in Bayesian state estimation: **we can estimate quantities that are not directly measured by exploiting their relationships with quantities that are measured.**
-
-### 4.8 Estimating Position, Heading, and Motion Mode
-
-Our Bayesian filter maintains a joint probability distribution over all four state variables:
+However, two of the possible states place the ship at $(4,5)$. Adding their probabilities gives us
 
 $$
-b_k(x,y,h,m)
-=
-P(x_k=x,y_k=y,h_k=h,m_k=m\mid z_{1:k}).
+P(\text{Position}=(4,5))=0.35+0.25=0.60.
 $$
 
-However, we may sometimes be interested in only one component of the state.
+The ship is therefore more likely to occupy cell $(4,5)$, even though the most probable individual state places it somewhere else.
 
-For example, suppose we want to visualize the probability that the ship occupies a particular grid cell, regardless of its heading or motion mode.
+#### Marginalization
 
-We can obtain this probability by summing over all possible headings and motion modes:
+In attempting to solve this problem, I came across a concept called **marginalization**, which is a powerful mathematical tool in probability and Bayesian estimation.
+
+Marginalization allows us to extract information about specific variables from a joint probability distribution without needing to determine the values of the remaining variables.
+
+Consider our moving Battleship. For any given cell, the ship could be facing one of four directions and operating in one of three motion modes. This means there are 12 possible states that place the ship in the exact same cell.
+
+Our Bayesian filter assigns a probability to each of these individual states. For example, there might be a 10% probability that the ship is in cell (4,5), facing north and moving straight, and a 15% probability that the ship is in that same cell, facing east and turning left.
+
+Although these represent two different states, both describe a situation in which the ship occupies cell (4,5). Together, these two states alone contribute a 25% probability that the ship occupies that cell.
+
+If we are only interested in the ship's location, we can add together the probabilities of all 12 states associated with each cell. This gives us the probability that the ship occupies that cell, regardless of its heading or motion mode.
+
+This is what makes marginalization so powerful. We do not have to resolve every uncertainty in a system to answer a specific question about it.
+
+Mathematically, the marginal probability of a particular location is
 
 $$
 P(x_k=x,y_k=y\mid z_{1:k})
 =
-\sum_h\sum_m b_k(x,y,h,m).
+\sum_h\sum_m b_k(x,y,h,m),
 $$
 
-This process is called **marginalization**.
+where $b_k(x,y,h,m)$ is the updated probability of each complete state.
 
-Similarly, we can obtain the probability distribution over the ship's heading:
+For each grid cell, there are four possible headings and three possible motion modes. We therefore add together 12 state probabilities to obtain a single probability for that cell. Repeating this process for every cell reduces our 1,200-state joint probability distribution to a 100-cell marginal probability distribution.
+
+Importantly, we do not discard the original 1,200-state belief distribution. Our estimator still needs information about heading and motion mode to predict where the ship might move next. Marginalization simply allows us to extract the information relevant to our current question.
+
+There is an important distinction between ignoring uncertainty and marginalizing over uncertainty. Ignoring uncertainty means treating it as though it does not matter. Marginalizing means accounting for every possibility without requiring a definitive answer.
+
+#### Finding the Most Probable Location
+
+Now that we have calculated the probability of each grid cell, how do we determine where to fire?
+
+To answer this question, we introduce the mathematical operator $\arg\max$, which stands for *argument of the maximum*.
+
+Consider our marginal probabilities from the previous example:
+
+| Position | Marginal probability |
+|:---:|:---:|
+| (4,5) | 60% |
+| (3,4) | 40% |
+
+If we take the maximum, we obtain the highest probability:
 
 $$
-P(h_k=h\mid z_{1:k})
+\max_{(x,y)} P(x,y)=0.60.
+$$
+
+However, if we take the argmax, we obtain the location that produces the highest probability:
+
+$$
+\arg\max_{(x,y)} P(x,y)=(4,5).
+$$
+
+The difference is simple:
+
+- **Max:** What is the highest probability?
+- **Argmax:** Which location has the highest probability?
+
+The maximum tells us how likely our best guess is, while the argmax tells us where to fire.
+
+Combining marginalization and argmax, we can express our estimated ship location as
+
+$$
+\boxed{
+(\hat{x}_k,\hat{y}_k)
 =
-\sum_x\sum_y\sum_m b_k(x,y,h,m).
+\arg\max_{(x,y)}
+\sum_h\sum_m b_k(x,y,h,m)
+}
 $$
 
-We can also obtain the probability distribution over its motion mode:
+Although this equation may look complicated, it performs two straightforward operations:
+
+1. **Marginalization:** Add up the probabilities associated with every possible heading and motion mode for each grid cell.
+2. **Argmax:** Return the coordinates of the cell with the highest resulting probability.
+
+This gives us the most probable location of the ship based on all the measurements we have received so far.
+
+#### One Distribution, Many Questions
+
+Here is the next thing that is really cool! By marginalizing over different variables, we can use the same belief distribution to answer entirely different questions about the ship's state.
+
+For example, suppose we want to determine whether the ship is turning left. We no longer care about its exact position or heading, so we marginalize over those variables instead.
+
+The probability of a particular motion mode is
 
 $$
 P(m_k=m\mid z_{1:k})
@@ -1330,15 +1270,32 @@ P(m_k=m\mid z_{1:k})
 \sum_x\sum_y\sum_h b_k(x,y,h,m).
 $$
 
-These marginal probability distributions will be particularly useful when visualizing the results of our numerical experiments.
 
-For example, we can use:
+Similarly, if we wanted to determine the direction the ship is facing, we could marginalize over position and motion mode:
 
-- A probability heatmap to visualize the ship's estimated location.
-- A bar chart to visualize the probabilities of the four possible headings.
-- A time-history plot to visualize the probabilities of the three motion modes as the ship maneuvers.
+$$
+P(h_k=h\mid z_{1:k})
+=
+\sum_x\sum_y\sum_m b_k(x,y,h,m).
+$$
 
-If we want a single estimated location rather than an entire probability distribution, one option is to select the most probable grid cell:
+Each of these questions requires a different marginalization of the same joint probability distribution.
+
+| Question | Variables marginalized out |
+|:---|:---|
+| Where is the ship? | Heading and motion mode |
+| Which direction is the ship facing? | Position and motion mode |
+| How is the ship maneuvering? | Position and heading |
+
+This is what makes marginalization so powerful. We model the ship's position, heading, and motion mode not because we necessarily want to know all three, but because accounting for all three helps us better estimate the quantities we care about.
+
+We do not need to determine every component of the ship's state to make an informed decision. By marginalizing over the ship's heading and motion mode, we can determine its most probable location while remaining uncertain about how it is moving.
+
+#### Selecting the Most Likely Estimate
+
+Once we have calculated the probability of each grid cell, we can select the cell with the highest probability as our estimated location.
+
+This is called the **maximum a posteriori (MAP) estimate**.
 
 $$
 (\hat{x}_k,\hat{y}_k)
@@ -1348,220 +1305,47 @@ $$
 P(x_k=x,y_k=y\mid z_{1:k}).
 $$
 
-This is known as the **maximum a posteriori (MAP) estimate** of the ship's position.
+The $\arg\max$ operator simply returns the coordinates that produce the highest probability. The hat symbol indicates that the quantity is an estimate.
 
-Likewise, the most probable motion mode is
-
-$$
-\hat{m}_k
-=
-\underset{m\in\{S,L,R\}}{\arg\max}
-\;
-P(m_k=m\mid z_{1:k}).
-$$
-
-Alternatively, we could calculate the expected position by taking a probability-weighted average of all possible locations:
+For our numerical example,
 
 $$
-\begin{bmatrix}
-\hat{x}_k\\
-\hat{y}_k
-\end{bmatrix}
-=
-\sum_x\sum_y
-\begin{bmatrix}
-x\\
-y
-\end{bmatrix}
-P(x_k=x,y_k=y\mid z_{1:k}).
+(\hat{x}_k,\hat{y}_k)=(4,5).
 $$
 
-Unlike the MAP position estimate, the expected position does not necessarily correspond to an actual grid cell. However, it minimizes the expected squared position estimation error under our posterior distribution.
+The MAP estimate is particularly useful in Battleship because our objective is to maximize the probability of selecting the correct grid cell.
 
-Although these estimates provide convenient summaries, the complete probability distribution contains additional information about the uncertainty associated with each estimate.
+#### Repeating the Process
 
-### 4.9 Recursive Bayesian Filtering
+Although we have selected a single estimated location, we retain the entire belief distribution. This allows us to reconsider other possible states as new measurements become available.
 
-So far, we have performed a single prediction and measurement update. However, the ship continues moving, and additional measurements become available over time.
-
-The posterior distribution obtained at the current time step becomes the starting point for the prediction at the next time step.
-
-This creates a recursive process:
+At each subsequent time step, the updated belief becomes the starting point for our next prediction.
 
 ```{mermaid}
-%%| fig-cap: "The recursive Bayesian filtering process."
+%%| fig-align: center
 flowchart TD
-    A["Previous posterior"] --> B["Prediction"]
-    M["Motion models and Markov transition probabilities"] --> B
-    B --> C["Predicted state distribution"]
-    C --> D["Measurement update"]
-    Z["New sensor measurement"] --> D
-    D --> E["Normalization"]
-    E --> F["Updated posterior distribution"]
-    F --> G["Advance to next time step"]
+    A["Previous belief"] --> B["Prediction"]
+    C["Motion model"] --> B
+    B --> D["Predicted belief"]
+    D --> E["Measurement update and normalization"]
+    F["New measurement"] --> E
+    E --> G["Updated belief"]
+    G --> H["Marginalization and MAP estimation"]
+    H --> I["Estimated position, heading, and motion mode"]
     G --> A
-```
+  ```
 
-At every time step, the estimator performs three operations:
+This process is known as **recursive Bayesian filtering**.
 
-1. **Prediction:** Propagate the previous posterior distribution through the probabilistic motion model.
+Because our current belief summarizes the relevant information from previous measurements, we only need the previous belief, the motion model, and the new measurement to update our estimate.
 
-2. **Measurement update:** Multiply each predicted state probability by the likelihood of the new measurement.
+## 5. Monte Carlo Methods
 
-3. **Normalization:** Normalize the probabilities to obtain the new posterior distribution.
+For our 10×10 Battleship grid, maintaining a probability distribution over 1,200 candidate states is relatively straightforward.
 
-Mathematically, the entire process can be summarized by two equations.
+But what happens when we increase the size of the board?
 
-**Prediction:**
-
-$$
-\bar{b}_k(s_k)
-=
-\sum_{s_{k-1}\in\mathcal{S}}
-P(s_k\mid s_{k-1})b_{k-1}(s_{k-1}).
-$$
-
-**Measurement update and normalization:**
-
-$$
-b_k(s_k)
-=
-\frac{
-P(z_k\mid s_k)\bar{b}_k(s_k)
-}{
-\displaystyle
-\sum_{s'_k\in\mathcal{S}}
-P(z_k\mid s'_k)\bar{b}_k(s'_k)
-}.
-$$
-
-These two equations form the foundation of our discrete Bayesian filter.
-
-The recursive nature of the filter means that we do not need to store and reprocess every previous measurement whenever a new observation becomes available. Under the assumptions that the complete ship state satisfies the Markov property and that each measurement depends only on the current state, the previous posterior distribution summarizes the relevant information from our measurement history.
-
-### 4.10 Why Not Use a Kalman Filter?
-
-When I first began learning about state estimation, one question I had was when to use a Kalman filter instead of a Bayesian filter.
-
-It turns out that the Kalman filter is itself a particular implementation of Bayesian filtering.
-
-A conventional Kalman filter assumes that the system can be represented using linear state and measurement equations with Gaussian noise:
-
-$$
-\mathbf{x}_k
-=
-A\mathbf{x}_{k-1}+\mathbf{w}_k,
-$$
-
-$$
-\mathbf{z}_k
-=
-H\mathbf{x}_k+\mathbf{v}_k,
-$$
-
-where $\mathbf{w}_k$ represents process noise and $\mathbf{v}_k$ represents measurement noise.
-
-Under the linear-Gaussian assumptions and a Gaussian initial state distribution, the resulting probability distribution remains Gaussian. This allows the Kalman filter to represent its belief using only a mean vector and a covariance matrix.
-
-Our moving Battleship problem, however, has several characteristics that make a conventional Kalman filter unsuitable for directly representing the complete state distribution:
-
-- The ship's position is restricted to discrete grid cells.
-- Its heading is restricted to four discrete directions.
-- Its motion mode is a categorical variable.
-- The motion dynamics change when the ship switches between motion modes.
-- The state probability distribution may contain multiple distinct peaks.
-
-Imagine, for example, that we believe the ship is equally likely to occupy two widely separated cells.
-
-A single Gaussian distribution may place its highest probability density somewhere between those cells, even though our discrete belief assigns little or no probability to the intermediate locations.
-
-<style>
-.distribution-example {
-  max-width: 650px;
-  margin: 20px auto;
-}
-
-.distribution-example svg {
-  width: 100%;
-  height: auto;
-}
-</style>
-
-<div class="distribution-example">
-<svg viewBox="0 0 600 240" xmlns="http://www.w3.org/2000/svg">
-
-  <line x1="45" y1="185" x2="565" y2="185" stroke="currentColor" stroke-width="1.2"/>
-  <line x1="45" y1="185" x2="45" y2="25" stroke="currentColor" stroke-width="1.2"/>
-
-  <rect x="105" y="55" width="25" height="130" rx="3" fill="#397cb5" opacity="0.8"/>
-  <rect x="480" y="55" width="25" height="130" rx="3" fill="#397cb5" opacity="0.8"/>
-
-  <path d="M45 173
-           C90 164, 135 142, 180 117
-           C225 92, 265 74, 305 74
-           C345 74, 385 92, 430 117
-           C475 142, 520 164, 565 173"
-        fill="none"
-        stroke="#d97706"
-        stroke-width="3"/>
-
-  <line x1="305" y1="74" x2="305" y2="185"
-        stroke="#d97706"
-        stroke-width="1.5"
-        stroke-dasharray="5 5"/>
-
-  <text x="117" y="45" font-size="13" text-anchor="middle" fill="#397cb5">Possible ship</text>
-  <text x="117" y="30" font-size="13" text-anchor="middle" fill="#397cb5">location</text>
-
-  <text x="492" y="45" font-size="13" text-anchor="middle" fill="#397cb5">Possible ship</text>
-  <text x="492" y="30" font-size="13" text-anchor="middle" fill="#397cb5">location</text>
-
-  <text x="305" y="60" font-size="13" text-anchor="middle" fill="#d97706">Gaussian approximation</text>
-
-  <text x="305" y="205" font-size="12" text-anchor="middle" fill="currentColor">Mean</text>
-
-  <text x="305" y="230" font-size="13" text-anchor="middle" fill="currentColor">Position</text>
-
-  <text x="15" y="105" font-size="12" text-anchor="middle"
-        transform="rotate(-90,15,105)" fill="currentColor">Relative probability</text>
-
-</svg>
-</div>
-
-<div class="battleship-caption">
-Conceptual comparison between a discrete probability distribution with two distinct peaks and a single Gaussian approximation. The vertical scales are illustrative.
-</div>
-
-This does not mean that Kalman filters cannot be used to track maneuvering targets. Extensions and combinations of Kalman filters can accommodate nonlinear dynamics and multiple motion models.
-
-However, because our problem has a finite and relatively small state space, we can directly maintain and update the probability of every possible state without requiring a Gaussian approximation.
-
-This approach is known as **exact discrete Bayesian filtering**.
-
-### 4.11 From Exact Bayesian Filtering to Monte Carlo Methods
-
-We now have a complete mathematical framework for estimating the position, heading, and motion mode of our moving ship.
-
-For our 10×10 grid, maintaining a probability distribution over 1,200 possible states is computationally manageable.
-
-But what happens as we increase the size of the grid, introduce additional motion models, or consider more possible headings?
-
-In general, the number of possible states in our model is
-
-$$
-N_s=N_xN_yN_hN_m,
-$$
-
-where
-
-- $N_x$ is the number of horizontal grid positions.
-- $N_y$ is the number of vertical grid positions.
-- $N_h$ is the number of possible headings.
-- $N_m$ is the number of possible motion modes.
-
-Consider how quickly the number of states grows as we increase the dimensions of the grid while maintaining four possible headings and three motion modes.
-
-| Grid size | Possible states |
+| Grid size | Candidate states |
 |---|---:|
 | 10×10 | 1,200 |
 | 20×20 | 4,800 |
@@ -1569,82 +1353,606 @@ Consider how quickly the number of states grows as we increase the dimensions of
 | 100×100 | 120,000 |
 | 1,000×1,000 | 12,000,000 |
 
-As the state space grows, explicitly maintaining and updating every possible state can become increasingly expensive.
+As the number of possible states increases, explicitly calculating and storing their probabilities can become computationally expensive.
 
-What if, instead of tracking every possible state, we could approximate the entire probability distribution using a collection of randomly sampled states?
+One alternative is to approximate the probability distribution using random samples. This is the fundamental idea behind **Monte Carlo methods**.
 
-This is the idea behind sampling-based estimation methods such as particle filtering, which we will explore in the next section.
+### Particle Filtering
 
+Consider representing our ship's possible states using a collection of hypothetical ships, each with its own position, heading, and motion mode.
 
-## 5. Monte Carlo Methods for Dynamic State Estimation
+Each hypothetical ship is called a **particle**.
 
-TODO:
-- Explain the difference between exact Bayesian filtering and sampling-based approximations.
-- Introduce Monte Carlo sampling and its role in probabilistic estimation.
-- Explain particle filtering as one possible approximation to the Bayesian state distribution.
-- Describe how particles can represent candidate ship locations, headings, and motion modes.
-- Explain particle prediction, measurement weighting, and resampling.
-- Discuss when sampling-based approaches become useful as the state space grows.
-- Clarify the distinction between ordinary Monte Carlo simulation, particle filtering, and Markov chain Monte Carlo.
+$$
+s_k^{(i)}=(x_k^{(i)},y_k^{(i)},h_k^{(i)},m_k^{(i)}).
+$$
+
+Instead of calculating the probability of every possible state, a particle filter approximates the belief distribution using these particles and their associated weights.
+
+A basic particle filter performs three main operations:
+
+1. **Prediction:** Move each particle according to the probabilistic motion model.
+2. **Weighting:** Assign each particle a weight based on how consistent it is with the latest measurement.
+3. **Resampling:** Draw a new collection of particles, giving greater representation to particles with higher weights.
+
+Over time, particles tend to concentrate around states that are consistent with both the motion model and the measurements.
+
+Increasing the number of particles generally improves the approximation at the expense of additional computation.
+
+For our relatively small Battleship problem, however, we can calculate the full posterior distribution directly. This allows us to avoid the additional approximation error associated with particle filtering.
+
+### Using Monte Carlo Simulation to Evaluate Our Filter
+
+There is another way we can use Monte Carlo methods.
+
+Suppose we simulate one game of Battleship and find that our Bayesian filter correctly identifies the ship's location 96% of the time.
+
+**How do we know we didn't just get lucky?**
+
+The ship's movements are random, and so are its measurement errors. A different sequence of maneuvers and measurements could produce significantly different results.
+
+To evaluate the performance of our estimator, we can simulate hundreds or thousands of independent games and examine the average results.
+
+If $A_i$ represents the estimation accuracy of simulation $i$, we can approximate the expected accuracy using
+
+$$
+\mathbb{E}[A]\approx
+\frac{1}{N}\sum_{i=1}^{N}A_i,
+$$
+
+where $N$ is the number of simulations.
+
+This distinction is important:
+
+- **Particle filtering** uses random samples to approximate a probability distribution within a simulation.
+- **Monte Carlo simulation** allows us to evaluate estimator performance across many randomized simulations.
+
+Throughout the following experiments, we will use Monte Carlo simulations to evaluate our exact discrete Bayesian filter.
+
+We are also using a Markov chain to model the ship's movements. Although the terms sound similar, this is different from Markov chain Monte Carlo (MCMC), which constructs a Markov chain to sample from a desired probability distribution.
 
 ## 6. Numerical Experiments
 
-TODO:
+With the mathematical framework established, we can finally put our estimator to the test.
 
-Develop a Python simulation that generates ship trajectories, noisy observations, and Bayesian state estimates.
+I developed a Python simulation consisting of three main components:
 
-**Experiment 1: Tracking a Ship with a Known Motion Model**
-- Simulate a ship following one predefined motion model.
-- Estimate its position from imperfect measurements.
-- Establish a baseline for estimation accuracy.
+1. A moving ship whose maneuvers follow our Markov transition matrix.
+2. A simulated sensor that provides noisy position measurements.
+3. A Bayesian filter that estimates the ship's position, heading, and motion mode using those measurements.
 
-**Experiment 2: Tracking a Ship with Unknown Motion Modes**
-- Allow the ship to switch between straight, left-turn, and right-turn motion.
-- Estimate its position and motion mode simultaneously.
-- Compare the inferred maneuver probabilities against the true maneuver sequence.
+The estimator knows the rules of the game and the initial state of the ship. After the simulation begins, it only receives the noisy sensor measurements.
 
-**Experiment 3: Comparing Single-Model and Multiple-Model Estimation**
-- Compare the proposed Bayesian multiple-model estimator with a baseline that assumes constant-heading motion.
-- Measure positional estimation error.
-- Evaluate how quickly the estimator identifies maneuver changes.
+The ship's true state is recorded separately so that we can evaluate the estimator's performance.
 
-**Experiment 4: The Effect of Measurement Uncertainty**
-- Repeat the simulation with different levels of observation noise.
-- Investigate how uncertainty affects tracking accuracy, maneuver identification, and confidence.
+### Simulating a Moving Ship
 
-**Optional Experiment 5: Sampling-Based Estimation**
-- Implement a particle filter.
-- Compare sampled estimates with exact Bayesian estimates on a manageable grid.
-- Investigate the relationship between particle count, estimation accuracy, and computational cost.
+Each simulation begins with the ship at cell $(4,4)$, facing north, with an initial motion mode of straight.
+
+$$
+s_0=(4,4,\text{north},S).
+$$
+
+At every time step, the ship selects its next maneuver using the transition matrix developed in Section 3:
+
+$$
+T=
+\begin{bmatrix}
+0.80&0.10&0.10\\
+0.35&0.60&0.05\\
+0.35&0.05&0.60
+\end{bmatrix}.
+$$
+
+The ship then updates its heading, moves one grid cell, and generates a noisy position measurement according to the measurement model developed in Section 4.
+
+The simulation parameters are summarized below.
+
+| Parameter | Value |
+|---|---:|
+| Grid size | 10×10 |
+| Initial position | $(4,4)$ |
+| Initial heading | North |
+| Initial motion mode | Straight |
+| Movement per time step | 1 cell |
+| Turn angle | 90° |
+| Interior sensor accuracy | 60% |
+| Moves per simulation | 100 |
+| Number of simulations | 1,000 |
+
+Before running all 1,000 simulations, let's examine a single game.
+
+### Tracking a Single Ship
+
+The following table shows the first ten movements of one simulation.
+
+| Step | True position | Sensor reading | Bayesian estimate |
+|---:|:---:|:---:|:---:|
+| 1 | (4,5) | (4,5) | (4,5) |
+| 2 | (4,6) | (4,5) | (4,6) |
+| 3 | (4,7) | (5,7) | (4,7) |
+| 4 | (4,8) | (4,8) | (4,8) |
+| 5 | (4,9) | (4,9) | (4,9) |
+| 6 | (4,10) | (4,10) | (4,10) |
+| 7 | (5,10) | (5,10) | (5,10) |
+| 8 | (6,10) | (6,9) | **(5,9)** |
+| 9 | (7,10) | (7,10) | (7,10) |
+| 10 | (8,10) | (8,10) | (8,10) |
+
+Something interesting happens on the second and third movements.
+
+The sensor provides two consecutive incorrect measurements, yet the Bayesian filter correctly identifies the ship's location both times.
+
+On the third movement, the sensor reports $(5,7)$. After incorporating this measurement, the filter assigns approximately 88.3% probability to $(4,7)$ and 11.7% probability to $(5,6)$.
+
+The ship is actually located at $(4,7)$.
+
+By combining the previous measurements with our knowledge of how the ship moves, the estimator correctly identifies a location that the sensor never reported at that time step.
+
+### When the Filter Gets It Wrong
+
+Now consider movement eight.
+
+The ship has just turned right and is traveling east along the northern boundary. The sensor reports $(6,9)$.
+
+After incorporating the measurement, the filter considers two possible locations:
+
+| Possible location | Posterior probability |
+|---|---:|
+| $(5,9)$ | 60.67% |
+| $(6,10)$ | 39.33% |
+
+The filter selects $(5,9)$ as its estimate.
+
+Unfortunately, the ship is actually located at $(6,10)$.
+
+Why did this happen?
+
+According to our transition matrix, a ship that has just turned right has a 60% probability of turning right again and a 35% probability of continuing straight, before accounting for boundary restrictions.
+
+In this particular case, the ship continued straight.
+
+The estimator made a reasonable prediction, but the less probable event occurred.
+
+Fortunately, the filter retained both possibilities in its probability distribution. When the next measurement arrived, the filter correctly identified the ship's location.
+
+This is one of the advantages of maintaining an entire probability distribution. Even when our best estimate is incorrect, we can retain other plausible explanations and reconsider them as new information becomes available.
+
+After 100 movements, the results of this particular simulation were:
+
+| Measurement | Accuracy |
+|---|---:|
+| Raw sensor position | 66% |
+| Estimated position | 96% |
+| Estimated heading | 96% |
+| Estimated motion mode | 96% |
+
+These results are encouraging. However, we still haven't answered our original question.
+
+**Does accounting for the ship's previous maneuver actually improve estimation accuracy?**
 
 ## 7. Results and Discussion
 
-TODO:
-- Plot the true ship trajectory, noisy observations, and estimated trajectory.
-- Visualize the estimated probability distribution across grid cells.
-- Plot the probabilities of straight, left-turn, and right-turn modes over time.
-- Identify how quickly the estimator recognizes changes in maneuver.
-- Quantify position estimation error across repeated simulations.
-- Compare single-model and multiple-model performance.
-- Discuss the effects of measurement noise and transition probabilities.
-- If particle filtering is implemented, analyze estimation accuracy and computational cost as a function of particle count.
-- Discuss cases where the estimator performs poorly or becomes overconfident.
-- Explain what the results reveal about probabilistic tracking and dynamic state estimation.
+### Comparing Two Bayesian Filters
 
-## 8. Conclusions
+To investigate this question, I implemented two Bayesian filters.
 
-TODO:
-- Summarize how Bayesian filtering can estimate both a ship's location and its motion mode.
-- Explain the role of Markov chains in modeling uncertain maneuver transitions.
-- Evaluate whether the numerical experiments support the original hypothesis.
-- Discuss the benefits and limitations of multiple-model state estimation.
-- Connect the simplified Battleship scenario to real-world tracking applications, including radar tracking, autonomous navigation, and aerospace guidance and navigation.
-- Suggest potential extensions involving continuous-state dynamics, coordinated-turn models, Singer motion models, or interacting multiple-model filters.
+Both filters use the same measurement model, motion equations, initial conditions, and grid boundary restrictions.
+
+The only difference is how they predict the ship's next maneuver.
+
+#### Filter 1: Fixed Motion Probabilities
+
+The first filter assumes that the ship has the same maneuver probabilities at every time step, regardless of its previous maneuver.
+
+$$
+T_{\text{fixed}}=
+\begin{bmatrix}
+0.80&0.10&0.10\\
+0.80&0.10&0.10\\
+0.80&0.10&0.10
+\end{bmatrix}.
+$$
+
+Whether the ship has just traveled straight, turned left, or turned right, the filter makes the same maneuver prediction.
+
+This provides a simple baseline that allows unexpected turns while favoring straight motion.
+
+#### Filter 2: Markov Motion Probabilities
+
+The second filter uses the transition matrix developed throughout this project.
+
+$$
+T_{\text{Markov}}=
+\begin{bmatrix}
+0.80&0.10&0.10\\
+0.35&0.60&0.05\\
+0.35&0.05&0.60
+\end{bmatrix}.
+$$
+
+This filter accounts for the persistence of the ship's motion modes.
+
+For example, suppose the ship has just turned left.
+
+| Predicted maneuver | Fixed filter | Markov filter |
+|---|---:|---:|
+| Straight | 80% | 35% |
+| Left | 10% | 60% |
+| Right | 10% | 5% |
+
+The two filters now have significantly different expectations about where the ship will move next.
+
+The simulated ship follows the Markov transition matrix. This allows us to investigate the benefit of incorporating accurate knowledge of maneuver persistence into our estimator.
+
+### Evaluating Performance
+
+I conducted 1,000 Monte Carlo simulations, each consisting of 100 ship movements, resulting in a total of **100,000 movements**.
+
+Both filters received identical measurements for each simulation.
+
+To evaluate their performance, I recorded the percentage of time steps at which each filter correctly identified the ship's:
+
+- Position
+- Heading
+- Motion mode
+- Position during a turn
+
+I also calculated the root mean square error (RMSE) of the estimated position to measure how far the estimates were from the ship's actual location.
+
+$$
+\mathrm{RMSE}
+=
+\sqrt{
+\frac{1}{M}
+\sum_{k=1}^{M}
+\left[
+(x_k-\hat{x}_k)^2+
+(y_k-\hat{y}_k)^2
+\right]
+},
+$$
+
+where $M$ is the total number of movements.
+
+### Results After 100,000 Movements
+
+The following table summarizes the simulation results.
+
+| Performance metric | Sensor | Fixed filter | Markov filter |
+|---|---:|---:|---:|
+| Position accuracy | 63.58% | 92.02% | **94.44%** |
+| Heading accuracy | — | 92.09% | **94.38%** |
+| Motion-mode accuracy | — | 92.03% | **94.26%** |
+| Position accuracy during turns | — | 84.42% | **94.82%** |
+| Position RMSE (cells) | 0.603 | 0.423 | **0.352** |
+
+```{=html}
+<style>
+.results-chart {
+  max-width: 650px;
+  margin: 30px auto;
+}
+
+.results-group {
+  margin-bottom: 22px;
+}
+
+.results-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.results-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+}
+
+.results-label {
+  width: 100px;
+  flex-shrink: 0;
+  font-size: 0.85rem;
+}
+
+.results-track {
+  flex: 1;
+  height: 25px;
+  background: rgba(128,128,128,0.12);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.results-bar {
+  height: 100%;
+  border-radius: 4px;
+}
+
+.results-sensor {
+  background: #a2a9b0;
+}
+
+.results-fixed {
+  background: #86afd2;
+}
+
+.results-markov {
+  background: #17658c;
+}
+
+.results-value {
+  width: 65px;
+  text-align: right;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+</style>
+
+<div class="results-chart">
+
+  <div class="results-group">
+    <div class="results-title">Position accuracy</div>
+    <div class="results-row">
+      <div class="results-label">Sensor</div>
+      <div class="results-track">
+        <div class="results-bar results-sensor" style="width:63.58%"></div>
+      </div>
+      <div class="results-value">63.58%</div>
+    </div>
+    <div class="results-row">
+      <div class="results-label">Fixed filter</div>
+      <div class="results-track">
+        <div class="results-bar results-fixed" style="width:92.02%"></div>
+      </div>
+      <div class="results-value">92.02%</div>
+    </div>
+    <div class="results-row">
+      <div class="results-label">Markov filter</div>
+      <div class="results-track">
+        <div class="results-bar results-markov" style="width:94.44%"></div>
+      </div>
+      <div class="results-value">94.44%</div>
+    </div>
+  </div>
+
+  <div class="results-group">
+    <div class="results-title">Motion-mode accuracy</div>
+    <div class="results-row">
+      <div class="results-label">Fixed filter</div>
+      <div class="results-track">
+        <div class="results-bar results-fixed" style="width:92.03%"></div>
+      </div>
+      <div class="results-value">92.03%</div>
+    </div>
+    <div class="results-row">
+      <div class="results-label">Markov filter</div>
+      <div class="results-track">
+        <div class="results-bar results-markov" style="width:94.26%"></div>
+      </div>
+      <div class="results-value">94.26%</div>
+    </div>
+  </div>
+
+  <div class="results-group">
+    <div class="results-title">Position accuracy during turns</div>
+    <div class="results-row">
+      <div class="results-label">Fixed filter</div>
+      <div class="results-track">
+        <div class="results-bar results-fixed" style="width:84.42%"></div>
+      </div>
+      <div class="results-value">84.42%</div>
+    </div>
+    <div class="results-row">
+      <div class="results-label">Markov filter</div>
+      <div class="results-track">
+        <div class="results-bar results-markov" style="width:94.82%"></div>
+      </div>
+      <div class="results-value">94.82%</div>
+    </div>
+  </div>
+
+</div>
+```
+
+Both Bayesian filters significantly improved upon the raw sensor measurements.
+
+Although the difference in overall position accuracy between the two filters may initially appear small, consider the number of incorrect estimates.
+
+| Filter | Incorrect position estimates |
+|---|---:|
+| Fixed filter | 7,984 |
+| Markov filter | 5,557 |
+
+The percentage reduction in incorrect estimates is
+
+$$
+\frac{7984-5557}{7984}\times100
+=
+30.4\%.
+$$
+
+By accounting for the persistence of the ship's maneuvers, the Markov filter eliminated approximately **30% of the position estimation errors** made by the fixed filter.
+
+Across the 1,000 paired simulations, the average improvement in position accuracy was 2.427 percentage points, with an approximate 95% confidence interval of 2.24 to 2.61 percentage points.
+
+### When Does the Markov Model Help?
+
+One of the most interesting results appeared when I separated the movements according to whether the ship was traveling straight or turning.
+
+| Actual movement | Fixed accuracy | Markov accuracy |
+|---|---:|---:|
+| Straight | **99.07%** | 94.10% |
+| Left or right turn | 84.42% | **94.82%** |
+
+The fixed filter actually performed better when the ship traveled straight.
+
+This makes sense. Regardless of the ship's previous maneuver, the fixed filter always assigns an 80% probability to straight motion before boundary restrictions.
+
+The Markov filter, however, expects a turn to persist after one has occurred. This improves its ability to track consecutive turns but can occasionally cause it to incorrectly predict another turn when the ship resumes straight motion.
+
+We saw exactly this behavior on movement eight of our earlier simulation.
+
+The difference becomes even more apparent when we consider consecutive turns in the same direction.
+
+| Movement | Fixed accuracy | Markov accuracy |
+|---|---:|---:|
+| Repeated left or repeated right turn | 83.06% | **99.24%** |
+
+These results support the idea that incorporating maneuver persistence can improve tracking accuracy, particularly when maneuvers occur in consecutive time steps.
+
+### How Much Do the Transition Probabilities Matter?
+
+During the development of this project, I experimented with several different transition matrices.
+
+Initially, I assumed that after performing a turn, the ship would have a 90% probability of immediately returning to straight motion.
+
+$$
+T_{\text{initial}}=
+\begin{bmatrix}
+0.80&0.10&0.10\\
+0.90&0.05&0.05\\
+0.90&0.05&0.05
+\end{bmatrix}.
+$$
+
+Interestingly, this produced almost identical results between the two filters.
+
+I wanted to understand why.
+
+I repeated the experiment using different probabilities of continuing a turn, while keeping the probability of continuing straight at 80% and the probability of immediately reversing a turn at 5%.
+
+For each experiment, the simulated ship and Markov filter used the same transition matrix, while the fixed filter remained unchanged.
+
+| Turn persistence | Fixed accuracy | Markov accuracy | Improvement (percentage points) |
+|---:|---:|---:|---:|
+| 5% | 96.77% | 96.78% | +0.01 |
+| 50% | 93.29% | 94.00% | +0.71 |
+| 60% | 92.02% | 94.44% | +2.43 |
+| 75% | 89.30% | 95.58% | +6.28 |
+
+When turns rarely persist, the ship's previous maneuver provides relatively little additional information about its next movement.
+
+As turning persistence increases, knowing the previous maneuver becomes increasingly valuable in these simulations.
+
+However, increasing turn persistence also changes how frequently the ship turns and how often it travels in circles. Consequently, these experiments measure the combined effect of changing the motion statistics and incorporating those statistics into the estimator.
+
+This illustrates an important consideration in state estimation. The benefit of a more detailed motion model depends on how much useful information that model provides about the system being estimated.
+
+### Why Was a 60% Sensor So Effective?
+
+One result that surprised me was how accurately both filters could estimate the ship's location despite receiving so many incorrect measurements.
+
+After thinking about the rules of the game, I realized something interesting.
+
+Imagine coloring the Battleship board like a checkerboard.
+
+```{=html}
+<div style="max-width:300px;margin:25px auto;">
+<svg viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg"
+     role="img" aria-label="Checkerboard showing a ship moving between alternating cell colors.">
+  <defs>
+    <pattern id="checkerboard" width="100" height="100" patternUnits="userSpaceOnUse">
+      <rect width="100" height="100" fill="#e7eef5"/>
+      <rect width="50" height="50" fill="#87accb"/>
+      <rect x="50" y="50" width="50" height="50" fill="#87accb"/>
+    </pattern>
+    <marker id="arrowhead" markerWidth="6" markerHeight="6"
+      refX="5" refY="3" orient="auto">
+      <path d="M0,0 L6,3 L0,6 Z" fill="#173c60"/>
+    </marker>
+  </defs>
+  <rect width="300" height="300" fill="url(#checkerboard)"/>
+  <path d="M125 225 L125 175 L125 125 L175 125 L225 125"
+    fill="none" stroke="#173c60" stroke-width="3"
+    stroke-linejoin="round" marker-end="url(#arrowhead)"/>
+  <circle cx="125" cy="225" r="10" fill="#173c60"/>
+  <circle cx="125" cy="175" r="7" fill="#173c60"/>
+  <circle cx="125" cy="125" r="7" fill="#173c60"/>
+  <circle cx="175" cy="125" r="7" fill="#173c60"/>
+  <circle cx="225" cy="125" r="11" fill="#13795b"/>
+  <circle cx="225" cy="75" r="12" fill="none"
+    stroke="#c55b25" stroke-width="4"/>
+  <text x="125" y="250" text-anchor="middle"
+    font-size="12" fill="#173c60">Start</text>
+  <text x="225" y="148" text-anchor="middle"
+    font-size="12" font-weight="bold" fill="#124c3b">Actual</text>
+  <text x="225" y="54" text-anchor="middle"
+    font-size="12" font-weight="bold" fill="#8a3612">Sensor</text>
+</svg>
+</div>
+```
+
+Since the ship moves exactly one cell at every time step, it must alternate between the two colors.
+
+Even if we have no idea which direction the ship is traveling, we always know which color it must occupy.
+
+Now consider our sensor model.
+
+Whenever the sensor makes an error, it reports a cell exactly one movement away from the ship's true location.
+
+**Every incorrect measurement lands on the wrong color.**
+
+Mathematically, because the ship starts at $(4,4)$, its position must satisfy
+
+$$
+(x_k+y_k)\bmod 2=k\bmod 2.
+$$
+
+Consider the third movement in our earlier simulation. The sensor reported $(5,7)$.
+
+$$
+(5+7)\bmod 2=0.
+$$
+
+However,
+
+$$
+3\bmod 2=1.
+$$
+
+We can immediately determine that the measurement is incorrect, even without knowing the ship's actual location.
+
+Across all 100,000 movements, this simple rule identified all 36,417 incorrect measurements without flagging a single correct measurement.
+
+Our Bayesian filter was already exploiting this information through its motion and measurement models. We never explicitly programmed a checkerboard rule into the estimator.
+
+The filter still had to determine which neighboring cell contained the ship, but it could eliminate the reported cell entirely.
+
+This also explains an important limitation of our simulation. If we allowed the ship to remain stationary or the sensor to occasionally miss by two cells, this useful property would disappear.
+
+The observed sensor accuracy of 63.58% also exceeds our nominal 60% because invalid measurements near the boundaries are removed and the remaining probabilities are renormalized.
+
+## 8. What I Learned
+
+When I first started this project, I wanted to know whether it was possible to estimate the location and maneuver of a moving Battleship using imperfect position measurements.
+
+After simulating 100,000 movements, the Bayesian filter correctly identified the ship's position 94.44% of the time and its motion mode 94.26% of the time, despite receiving a correct position measurement only 63.58% of the time.
+
+The results also supported my hypothesis that accounting for maneuver persistence could improve tracking accuracy. The greatest improvement occurred when the ship performed consecutive turns.
+
+However, the more detailed motion model did not perform better under every condition. Its advantages depended on the actual behavior of the ship and the assumptions built into the estimator.
+
+Perhaps the most interesting thing I learned was how much information could be extracted from a seemingly incorrect measurement. Even when the sensor reported the wrong location, the combination of physical constraints, previous observations, and probability allowed us to make an informed estimate of the ship's state.
+
+The same general principles extend beyond Battleship. In aerospace engineering and robotics, we frequently need to estimate quantities such as velocity, orientation, and acceleration using sensors that measure only part of a system's state.
+
+A natural extension of this project would be to replace the discrete grid with continuous motion, introduce more realistic sensor errors, and investigate multiple-model estimation techniques such as the interacting multiple model (IMM) filter.
+
+For now, I'll leave the actual game development for another day.
+
+But if I ever do play a version of Battleship where the ships can move, I think I'd like to have a Bayesian filter on my side.
 
 ## References
 
-TODO:
-- Add references covering Bayesian filtering, hidden Markov models, multiple-model estimation, and particle filtering.
-- Include relevant course materials and academic sources.
-- Cite any algorithms or modeling assumptions adopted from external references.
-- Include a brief acknowledgment of how generative AI was used during project development, consistent with the course syllabus.
+- Särkkä, S., and Svensson, L. (2023). [*Bayesian Filtering and Smoothing*](https://doi.org/10.1017/9781108917407). 2nd ed. Cambridge University Press.
+
+- University of Arizona. [*Basics of Direct Monte Carlo*](https://archive.math.arizona.edu/tgk/mc/book_chap2.pdf), Chapter 2.
+
+- Andrieu, C., de Freitas, N., Doucet, A., and Jordan, M. I. (2003). [An Introduction to MCMC for Machine Learning](https://doi.org/10.1023/A:1020281327116). *Machine Learning*, 50, 5–43.
+
+## Implementation and Acknowledgments
+
+The simulations were implemented in Python. The motion and measurement probabilities were selected as illustrative modeling assumptions for this project.
+
+The individual 100-movement example used a ship random seed of 42 and a sensor random seed of 1. For the Monte Carlo experiments, simulation $i$, beginning at zero, used ship and sensor seeds of $1000+2i$ and $1001+2i$, respectively.
